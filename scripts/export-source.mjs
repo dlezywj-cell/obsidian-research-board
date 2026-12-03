@@ -13,7 +13,18 @@ const exportRoot = resolve(process.env.KNOWLEDGE_EXPORT_DIR || join(siteRoot, '.
 const allowedRoots = ['01 公司研究', '02 行业研究', '03 信息卡片', '10 英语练习', '04 观点与复盘/01 时间线/外部观点'];
 
 async function walk(directory) {
-  const entries = await readdir(directory, { withFileTypes: true });
+  let entries;
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    // 白名单目录可能被用户从库内删除（如 10 英语练习）；按当前实际状态发布，
+    // 缺失目录直接跳过，不再让整个导出中断。
+    if (error?.code === 'ENOENT') {
+      console.warn(`跳过不存在的白名单目录：${directory}`);
+      return [];
+    }
+    throw error;
+  }
   return (await Promise.all(entries.map(async (entry) => {
     const path = join(directory, entry.name);
     return entry.isDirectory() ? walk(path) : extname(entry.name) === '.md' ? [path] : [];
