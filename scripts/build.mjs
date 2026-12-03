@@ -39,7 +39,18 @@ function parseFrontmatter(raw) {
 }
 
 async function filesIn(directory) {
-  const entries = await readdir(directory, { withFileTypes: true });
+  let entries;
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    // 白名单目录可能被用户从库内删除（如 10 英语练习）；按当前实际状态构建，
+    // 缺失目录直接跳过，不再让整个构建中断。
+    if (error?.code === 'ENOENT') {
+      console.warn(`跳过不存在的白名单目录：${directory}`);
+      return [];
+    }
+    throw error;
+  }
   const children = await Promise.all(entries.map(async (entry) => {
     const file = join(directory, entry.name);
     if (entry.isDirectory()) return filesIn(file);
