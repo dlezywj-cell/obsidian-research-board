@@ -70,3 +70,9 @@
 .empty-state { grid-column:1/-1; padding:6px 0 0; }
 .empty-state .empty { margin:0 0 6px; }
 .empty-hint { color:#8a9691; font-size:13px; line-height:1.7; margin:0; max-width:640px; }
+
+/* 关掉滚动锚定：正文图片/表格异步撑高时不要把阅读位置带偏（配合 app.js 的置顶复位） */
+dialog article { overflow-anchor:none; }
+
+/* 关掉滚动锚定：正文图片/表格异步撑高时不要把阅读位置带偏（配合 app.js 的置顶复位） */
+dialog article { overflow-anchor:none; }

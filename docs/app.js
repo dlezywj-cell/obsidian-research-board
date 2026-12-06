@@ -242,6 +242,15 @@ function renderFilters() {
 }
 
 /* ---------- 正文按需加载 ---------- */
+// 弹窗里的 article 是常驻元素，Safari 在替换 innerHTML 后会保留上一次的滚动偏移，
+// 导致新笔记有时从中间或末尾开始。showModal 之前设 scrollTop 是空操作（元素还没布局），
+// 必须开窗后再钉一次；正文异步渲染完再钉一次，防止内容变高后又被滚动锚定带偏。
+let noteInteracted = false;
+function pinTop(dialog) {
+  const article = dialog.querySelector('article');
+  article.scrollTop = 0;
+  requestAnimationFrame(() => { if (!noteInteracted) article.scrollTop = 0; });
+}
 async function loadContent(id) {
   if (contentCache.has(id)) return contentCache.get(id);
   const response = await fetch(`notes/${encodeURIComponent(id)}.json?v=${encodeURIComponent(state.generatedAt)}`);
@@ -253,12 +262,13 @@ async function loadContent(id) {
 async function openNote(note, push = true) {
   const dialog = $('#note-dialog');
   const token = (openToken += 1);
+  noteInteracted = false;
   state.openId = note.id;
   if (push) { state.notePushed = true; writeHash(true, { openId: note.id }); }
   $('#note-detail').innerHTML = `${metaHtml(note)}<h1>${escape(plainTitle(note.title))}</h1>${chips([...note.companies, ...note.industries, ...note.topics, ...note.tags])}<p class="path">${escape(note.path)}</p><div class="markdown"><p class="loading">正在载入正文…</p></div>`;
   dialog.classList.remove('controls-visible');
-  dialog.querySelector('article').scrollTop = 0;
   if (!dialog.open) dialog.showModal();
+  pinTop(dialog);
   try {
     const body = await loadContent(note.id);
     if (token !== openToken) return;
@@ -266,6 +276,8 @@ async function openNote(note, push = true) {
     if (!target) return;
     if (!body) { target.innerHTML = '<p class="loading">正文为空或载入失败。</p>'; return; }
     target.innerHTML = markdown(body.replace(/^#\s+.+\r?\n+/, ''));
+    // 用户已经自己滚过就不要再拽回来，只处理「没动过却出现在中间」的情况。
+    if (!noteInteracted) pinTop(dialog);
   } catch {
     if (token !== openToken) return;
     const target = $('#note-detail .markdown');
@@ -364,6 +376,8 @@ function setupDismissGestures(dialog) {
   dialog.addEventListener('close', () => {
     reset();
     dialog.classList.remove('controls-visible');
+    // 关窗时归零，避免下一次打开继承上一篇的滚动偏移（Safari 会保留）。
+    article.scrollTop = 0;
     if (!state.openId) return;
     state.openId = null;
     // 从列表点开才需要回退一步；直接用深链进来的，只把 note 参数抹掉。
@@ -413,6 +427,11 @@ function init(data) {
   }
   $('#close').addEventListener('click', () => $('#note-dialog').close());
   setupDismissGestures($('#note-dialog'));
+  // 用户在阅读页里主动滚动/按键后，就不再强行把位置钉回顶部。
+  const reader = $('#note-dialog article');
+  ['pointerdown', 'touchstart', 'wheel', 'keydown'].forEach((type) => {
+    reader.addEventListener(type, () => { noteInteracted = true; }, { passive: true });
+  });
   $('#note-dialog').addEventListener('click', (event) => { if (event.target === $('#note-dialog')) $('#note-dialog').close(); });
   document.addEventListener('keydown', (event) => {
     if (event.key === '/' && document.activeElement !== $('#search')) { event.preventDefault(); $('#search').focus(); }
