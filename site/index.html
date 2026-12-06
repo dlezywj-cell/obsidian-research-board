@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="投资研究知识看板" />
     <title>投资研究知识看板</title>
-    <link rel="stylesheet" href="styles.css?v=publish-date-17" />
-    <link rel="stylesheet" href="mobile.css?v=publish-date-17" />
+    <link rel="stylesheet" href="styles.css?v=payload-18" />
+    <link rel="stylesheet" href="mobile.css?v=payload-18" />
   </head>
   <body>
     <main class="shell">
@@ -28,12 +28,19 @@
         </div>
       </header>
       <section class="controls" aria-label="检索与筛选">
-        <label class="search"><span>搜索</span><input id="search" type="search" placeholder="公司、行业、主题或正文" autocomplete="off" /></label>
+        <label class="search"><span>搜索</span><input id="search" type="search" placeholder="公司、行业、主题或正文开头" autocomplete="off" /></label>
+        <label class="sort"><span>排序</span><select id="sort">
+          <option value="date">发布时间</option>
+          <option value="updated">最近更新</option>
+          <option value="title">标题</option>
+          <option value="category">分类</option>
+        </select></label>
         <div id="filters" class="filters" role="group" aria-label="分类筛选"></div>
       </section>
       <section class="notes-area" aria-live="polite">
         <p id="result-count" class="result-count"></p>
         <div id="notes" class="notes"></div>
+        <div class="more-wrap"><button id="more" class="more" hidden></button></div>
       </section>
     </main>
     <dialog id="note-dialog">
@@ -44,6 +51,6 @@
         <div id="note-detail"></div>
       </article>
     </dialog>
-    <script type="module" src="app.js?v=publish-date-17"></script>
+    <script type="module" src="app.js?v=payload-18"></script>
   </body>
 </html>

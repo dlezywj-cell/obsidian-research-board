@@ -45,3 +45,13 @@
 @media (prefers-reduced-motion: reduce) {
   .dialog-actions, .close { transition:none; }
 }
+
+/* 手机：排序与加载更多铺满一行，搜索框与排序保持同一视觉重量（2026-12-06） */
+@media (max-width:720px) {
+  .sort { flex:1 1 100%; }
+  .sort select { width:100%; padding:11px 12px; font-size:15px; }
+  .filters { margin-top:2px; }
+  .filter { padding:7px 11px; font-size:13px; }
+  .more-wrap { margin:18px 0 4px; }
+  .more { width:100%; padding:12px 16px; font-size:14px; }
+}

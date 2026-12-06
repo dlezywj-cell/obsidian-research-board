@@ -86,8 +86,37 @@ function normalizeList(value) {
   return Array.isArray(value) ? value : value ? [value] : [];
 }
 
+// 检索片段：去掉 Markdown 标记与图片、代码块，压掉多余空白，只保留前 SEARCH_LIMIT 个字符。
+// 首屏 data.json 不再内联全文（1572 篇全文约 25 MB），正文改为点击后按 id 单独拉取；
+// 搜索覆盖标题、路径、分类、标签与正文开头这一段，够用于「找哪几篇提到某公司/某说法」。
+const SEARCH_LIMIT = 800;
+function stripForSearch(body) {
+  return body
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/\[\[([^\]|\n]+)\|([^\]\n]+)\]\]/g, '$2')
+    .replace(/\[\[([^\]\n]+)\]\]/g, '$1')
+    .replace(/[#>*`_|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, SEARCH_LIMIT);
+}
+
+// id 由路径生成，理论上唯一；同名文件夹+标点差异仍可能撞号，撞了就加序号，
+// 否则 notes/<id>.json 会被后写的覆盖。前端用 id 定位正文，必须保证唯一。
+function uniqueId(path, used) {
+  const base = path.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+  let id = base;
+  let suffix = 2;
+  while (used.has(id)) id = `${base}-${suffix++}`;
+  used.add(id);
+  return id;
+}
+
 const allFiles = (await Promise.all(allowedRoots.map((path) => filesIn(join(vaultRoot, path))))).flat();
 const notes = [];
+const usedIds = new Set();
+const bodies = new Map();
 for (const file of allFiles) {
   const raw = await readFile(file, 'utf8');
   const [frontmatter, body] = parseFrontmatter(raw);
@@ -104,8 +133,10 @@ for (const file of allFiles) {
     updatedAt = stats.mtime.toISOString();
     publishDate = publishDateOf(stats.birthtime);
   } catch { updatedAt = ''; publishDate = ''; }
+  const id = uniqueId(path, usedIds);
+  bodies.set(id, body);
   notes.push({
-    id: path.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, ''),
+    id,
     title: titleOf(body, file),
     category,
     path,
@@ -118,7 +149,9 @@ for (const file of allFiles) {
     industries: normalizeList(frontmatter.industries),
     topics: normalizeList(frontmatter.topics),
     tags: normalizeList(frontmatter.tags),
-    content: body,
+    // 列表卡片摘要与搜索都吃这一段；正文另外存到 notes/<id>.json。
+    search: stripForSearch(body),
+    chars: body.length,
   });
 }
 // 排序：① 发布日倒序（我最近发布进库的排在最前）→ ② 同日按写入时刻倒序
@@ -133,10 +166,19 @@ await mkdir(outputRoot, { recursive: true });
 for (const asset of ['index.html', 'app.js', 'styles.css', 'mobile.css']) {
   await writeFile(join(outputRoot, asset), await readFile(join(siteRoot, 'site', asset), 'utf8'));
 }
-await writeFile(join(outputRoot, 'data.json'), JSON.stringify({
+// 正文按 id 独立成文件：列表页只下载元数据，打开某篇时才取它的正文。
+// 1572 篇全文合进 data.json 是 26 MB，手机上首屏要等十几秒。
+const notesRoot = join(outputRoot, 'notes');
+await mkdir(notesRoot, { recursive: true });
+for (const note of notes) {
+  await writeFile(join(notesRoot, `${note.id}.json`), JSON.stringify({ id: note.id, content: bodies.get(note.id) ?? '' }));
+}
+const data = JSON.stringify({
   generatedAt: new Date().toISOString(),
   policy: '仅发布公司研究、行业研究、外部观点与英语练习，以及状态为“已处理”的信息卡片。',
   notes,
-}, null, 2));
+}, null, 2);
+await writeFile(join(outputRoot, 'data.json'), data);
 await writeFile(join(outputRoot, '.nojekyll'), '');
 console.log(`已生成 ${notes.length} 篇公开笔记：${outputRoot}`);
+console.log(`列表索引 ${(Buffer.byteLength(data) / 1e6).toFixed(2)} MB，正文 ${notes.length} 个文件在 docs/notes/`);

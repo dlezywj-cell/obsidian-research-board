@@ -15,7 +15,11 @@ function setup() {
     classList: { toggle: (name, value) => value ? classes.add(name) : classes.delete(name), remove: (name) => classes.delete(name) },
     close: () => { closed++; handlers.close(); },
   };
-  const context = vm.createContext({ dialog, matchMedia: () => ({ matches: true }), performance: { now: () => 100 }, window: { getSelection: () => '' } });
+  // 关闭回调现在会顺带同步 URL（state.openId / history.back），这里给最小替身：
+  // openId 为 null 时回调直接返回，不触发路由逻辑。
+  const state = { openId: null, notePushed: false };
+  const history = { back: () => {}, replaceState: () => {}, pushState: () => {} };
+  const context = vm.createContext({ dialog, state, history, matchMedia: () => ({ matches: true }), performance: { now: () => 100 }, window: { getSelection: () => '' } });
   vm.runInContext(source.slice(source.indexOf('function setupDismissGestures'), source.indexOf('function init(data)')) + '\nsetupDismissGestures(dialog);', context);
   const touch = (x, y) => ({ identifier: 1, clientX: x, clientY: y });
   const start = (excluded = false) => articleHandlers.touchstart({ touches: [touch(30, 100)], target: { closest: () => excluded } });

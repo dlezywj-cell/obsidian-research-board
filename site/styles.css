@@ -46,3 +46,22 @@
 /* 发布日为主日期，事件日作为次要信息（与发布日不同时才出现） */
 .note-meta .meta-dates { display:inline-flex; align-items:baseline; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
 .note-meta .event-date { font-size:11px; color:#96a29c; white-space:nowrap; }
+
+/* 检索区：搜索与排序同行，分类单独一行（2026-12-06 新增排序控件） */
+.controls { align-items:end; }
+.sort { display:grid; gap:5px; flex:0 0 auto; font-size:12px; font-weight:700; color:var(--muted); }
+.sort select { border:1px solid var(--line); background:#fff; padding:10px 12px; border-radius:8px; color:var(--ink); cursor:pointer; }
+.sort select:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.filters { flex:1 1 100%; }
+.filter { display:inline-flex; align-items:center; gap:6px; }
+.filter .count { font-size:11px; font-variant-numeric:tabular-nums; color:#9aa8a1; }
+.filter.selected .count { color:#cfdcd6; }
+
+/* 分批加载：按钮兜底，正常情况滚动到底自动续载 */
+.more-wrap { display:flex; justify-content:center; margin:22px 0 6px; }
+.more { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:10px 20px; font-size:13px; cursor:pointer; }
+.more:hover { border-color:var(--accent); color:var(--accent); }
+.more[hidden] { display:none; }
+
+/* 正文按需拉取时的占位 */
+.markdown .loading { color:var(--muted); font-size:15px; margin:0; }

@@ -22,7 +22,19 @@ npm run build
 npm run dev
 ```
 
+`npm run dev` 预览的是 `docs/`（构建产物），端口 4173。
+
 默认从相邻的 `投资研究库` 读取内容。若资料库另有位置，可在构建时设置 `KNOWLEDGE_BASE_DIR`。
+
+## 构建产物结构
+
+`npm run build` 清空并重建 `docs/`：
+
+- `data.json` —— 全部笔记的元数据、正文开头 800 字（卡片摘要 + 检索用）与字数，约 4 MB
+- `notes/<id>.json` —— 每篇笔记的完整正文，**点开某篇时才加载**
+- `index.html` / `app.js` / `styles.css` / `mobile.css` —— 由 `site/` 原样复制
+
+1572 篇全文合计约 26 MB，此前全塞在 `data.json` 里，手机首屏要等十几秒；现在首屏只取 4 MB 索引，正文按需拉取。前端改动只发生在 `site/`，改完必须重新 `npm run build` 才会同步到 `docs/`，并记得同步 `site/index.html` 里的 `?v=` 缓存串。
 
 ## GitHub 发布结构
 

@@ -1,20 +1,37 @@
-const state = { notes: [], query: '', category: '全部' };
 const $ = (selector) => document.querySelector(selector);
 const escape = (value = '') => String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const categories = ['全部', '公司研究', '行业研究', '信息卡片', '外部观点', '英语'];
+// 分类顺序：库内固定目录优先，其余按名称兜底。空分类在渲染时自动剔除（如已删除的「英语」）。
+const CATEGORY_ORDER = ['公司研究', '行业研究', '信息卡片', '外部观点', '英语'];
+const PAGE_SIZE = 30;
+const state = { notes: [], query: '', category: '全部', sort: 'date', openId: null, results: [], shown: 0, generatedAt: '', notePushed: false, lastHref: '' };
+const contentCache = new Map();
+let openToken = 0;
 
+/* ---------- 通用小工具 ---------- */
 function chips(values) { return values?.length ? `<div class="chips">${values.map((x) => `<span>${escape(x)}</span>`).join('')}</div>` : ''; }
 // 事件日：原始报告/调研/公告的发生日期；与发布日不同时才作为次要信息展示。
 function eventHint(note) {
   if (!note.eventDate || !note.date || note.eventDate === note.date) return '';
   return `<span class="event-date">事件日 ${escape(note.eventDate)}</span>`;
 }
+function metaHtml(note) {
+  return `<div class="note-meta"><span class="badge ${note.category}">${escape(note.category)}</span><span class="meta-dates"><time>${escape(note.date || '日期未标注')}</time>${eventHint(note)}</span></div>`;
+}
+// 标题取的是正文一级标题原文，可能带 `反引号`、**粗体** 或 [[双链|显示名]]；
+// 列表与阅读页都不走 Markdown 渲染，这里先把标记剥掉再转义。
+function plainTitle(text = '') {
+  return String(text)
+    .replace(/\[\[([^\]|\n]+)\|([^\]\n]+)\]\]/g, '$2')
+    .replace(/\[\[([^\]\n]+)\]\]/g, '$1')
+    .replace(/[*`]/g, '');
+}
 
-function excerpt(markdown) { return markdown.replace(/^#{1,6}\s+/gm, '').replace(/\[\[([^\]|\n]+)\|([^\]\n]+)\]\]/g, '$2').replace(/\[\[([^\]|\n]+)\]\]/g, '$1').replace(/[*_>`]/g, '').replace(/\s+/g, ' ').slice(0, 150); }
-// 行内格式：图片 → 粗体 → 行内代码 → 双链 → 标准链接。
+/* ---------- Markdown 渲染（手写，无第三方库） ---------- */
+// 行内格式：图片 → 软换行 → 粗体 → 行内代码 → 双链 → 标准链接。
 function inline(text) {
   return text
     .replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, '<img src="$2" alt="$1" loading="lazy" referrerpolicy="no-referrer">')
+    .replace(/&lt;br\s*\/?&gt;/gi, '<br>')
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/`(.+?)`/g, '<code>$1</code>')
     .replace(/\[\[([^\]|\n]+)\|([^\]\n]+)\]\]/g, '<span class="wikilink">$2</span>')
@@ -44,8 +61,19 @@ function tableCells(line) {
 function isTableDivider(line = '') {
   return /^\s*\|?(\s*:?-+:?\s*\|)*\s*:?-+:?\s*\|?\s*$/.test(line);
 }
+// 二级缩进列表：库内大量笔记用「两个空格 + 标记」写子项（441 篇），必须挂到上一个条目下，
+// 否则会掉进段落分支、把「- xxx」原样印在页面上。
+const SUB_ITEM = /^\s{2,}(?:[-*]|\d+[.)])\s+/;
+function subItems(lines, cursor) {
+  const items = [];
+  while (cursor < lines.length && SUB_ITEM.test(lines[cursor])) {
+    items.push(inline(lines[cursor].replace(SUB_ITEM, '')));
+    cursor += 1;
+  }
+  return { items, cursor };
+}
 // 逐行块级解析：代码围栏、表格、标题、分隔线、图片、引用块、无序/有序列表、段落。
-// 所有块级判定都要求从第 0 列开始，与库内正文（含公众号原文转存）的既有排版保持一致。
+// 所有块级判定都要求从第 0 列开始（子项缩进只在列表块内部识别），与库内正文的既有排版保持一致。
 function markdown(markdownText) {
   const lines = escape(markdownText).split('\n');
   const output = [];
@@ -93,11 +121,15 @@ function markdown(markdownText) {
     }
     if (/^[-*]\s+/.test(line)) {
       const items = [];
-      while (index < lines.length && /^[-*]\s+/.test(lines[index])) {
-        items.push(`<li>${inline(lines[index].replace(/^[-*]\s+/, ''))}</li>`);
-        index += 1;
+      let cursor = index;
+      while (cursor < lines.length && /^[-*]\s+/.test(lines[cursor])) {
+        const item = inline(lines[cursor].replace(/^[-*]\s+/, ''));
+        cursor += 1;
+        const sub = subItems(lines, cursor);
+        cursor = sub.cursor;
+        items.push(`<li>${item}${sub.items.length ? `<ul>${sub.items.map((text) => `<li>${text}</li>`).join('')}</ul>` : ''}</li>`);
       }
-      index -= 1;
+      index = cursor - 1;
       output.push(`<ul>${items.join('')}</ul>`);
       continue;
     }
@@ -106,8 +138,10 @@ function markdown(markdownText) {
       let cursor = index;
       while (cursor < lines.length && /^\d+[.)]\s+/.test(lines[cursor])) {
         const item = inline(lines[cursor].replace(/^\d+[.)]\s+/, ''));
-        const continuation = [];
         cursor += 1;
+        const sub = subItems(lines, cursor);
+        cursor = sub.cursor;
+        const continuation = [];
         while (cursor < lines.length) {
           if (/^\s{2,}\S/.test(lines[cursor])) {
             continuation.push(lines[cursor].trim());
@@ -121,7 +155,7 @@ function markdown(markdownText) {
           }
           break;
         }
-        items.push(`<li>${item}${continuation.length ? `<p>${continuation.map(inline).join('<br>')}</p>` : ''}</li>`);
+        items.push(`<li>${item}${sub.items.length ? `<ul>${sub.items.map((text) => `<li>${text}</li>`).join('')}</ul>` : ''}${continuation.length ? `<p>${continuation.map(inline).join('<br>')}</p>` : ''}</li>`);
       }
       index = cursor - 1;
       output.push(`<ol>${items.join('')}</ol>`);
@@ -132,32 +166,145 @@ function markdown(markdownText) {
   }
   return output.join('\n');
 }
-function filtered() {
+
+/* ---------- 检索与排序 ---------- */
+const SORTERS = {
+  // 与构建脚本保持同一口径：发布日倒序 → 同日写入时刻倒序 → 标题升序。
+  date: (a, b) => (b.date || '').localeCompare(a.date || '') || (b.updatedAt || '').localeCompare(a.updatedAt || '') || a.title.localeCompare(b.title, 'zh-CN'),
+  updated: (a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '') || (b.date || '').localeCompare(a.date || ''),
+  title: (a, b) => a.title.localeCompare(b.title, 'zh-CN'),
+  category: (a, b) => CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category) || (b.date || '').localeCompare(a.date || ''),
+};
+function haystack(note) {
+  if (!note.hay) note.hay = [note.title, note.category, note.path, note.search, ...note.companies, ...note.industries, ...note.topics, ...note.tags].join(' ').toLowerCase();
+  return note.hay;
+}
+function matched() {
   const needle = state.query.trim().toLowerCase();
-  return state.notes.filter((note) => {
-    const categoryMatch = state.category === '全部' || note.category === state.category;
-    const haystack = [note.title, note.content, note.path, ...note.companies, ...note.industries, ...note.topics, ...note.tags].join(' ').toLowerCase();
-    return categoryMatch && (!needle || haystack.includes(needle));
-  });
+  return state.notes.filter((note) => (state.category === '全部' || note.category === state.category) && (!needle || haystack(note).includes(needle)));
 }
-function render() {
-  const notes = filtered();
-  $('#result-count').textContent = `找到 ${notes.length} 篇笔记`;
-  $('#notes').innerHTML = notes.map((note, index) => `<button class="note-card" data-index="${state.notes.indexOf(note)}">
-    <div class="note-meta"><span class="badge ${note.category}">${note.category}</span><span class="meta-dates"><time>${escape(note.date || '日期未标注')}</time>${eventHint(note)}</span></div>
-    <h2>${escape(note.title)}</h2><p>${escape(excerpt(note.content))}${note.content.length > 150 ? '…' : ''}</p>
+function apply() {
+  state.results = matched().sort(SORTERS[state.sort] || SORTERS.date);
+  state.shown = Math.min(PAGE_SIZE, state.results.length);
+  paint();
+}
+function card(note) {
+  const text = note.search || '';
+  return `<button class="note-card" data-id="${escape(note.id)}">
+    ${metaHtml(note)}
+    <h2>${escape(plainTitle(note.title))}</h2><p>${escape(text.slice(0, 150))}${text.length > 150 ? '…' : ''}</p>
     ${chips([...note.companies, ...note.industries, ...note.topics].slice(0, 5))}
-    <small>${escape(note.path)}</small></button>`).join('') || '<p class="empty">没有匹配的笔记。</p>';
-  document.querySelectorAll('.note-card').forEach((card) => card.addEventListener('click', () => openNote(state.notes[card.dataset.index])));
+    <small>${escape(note.path)}</small></button>`;
 }
-function openNote(note) {
-  const bodyWithoutTitle = note.content.replace(/^#\s+.+\r?\n+/, '');
-  $('#note-detail').innerHTML = `<div class="note-meta"><span class="badge ${note.category}">${note.category}</span><span class="meta-dates"><time>${escape(note.date || '日期未标注')}</time>${eventHint(note)}</span></div><h1>${escape(note.title)}</h1>${chips([...note.companies, ...note.industries, ...note.topics, ...note.tags])}<p class="path">${escape(note.path)}</p><div class="markdown">${markdown(bodyWithoutTitle)}</div>`;
+function paint() {
+  const shown = state.results.slice(0, state.shown);
+  $('#notes').innerHTML = shown.map(card).join('') || '<p class="empty">没有匹配的笔记。</p>';
+  syncCount();
+}
+function syncCount() {
+  const total = state.results.length;
+  $('#result-count').textContent = total ? `找到 ${total} 篇笔记 · 已显示 ${state.shown} 篇` : '没有匹配的笔记';
+  const remain = total - state.shown;
+  const more = $('#more');
+  more.hidden = remain <= 0;
+  more.textContent = `加载更多（还有 ${remain} 篇）`;
+}
+// 只追加新一批卡片，避免每次翻页重排整页、也能保住滚动位置。
+function loadMore() {
+  const start = state.shown;
+  if (start >= state.results.length) return;
+  state.shown = Math.min(start + PAGE_SIZE, state.results.length);
+  if (start === 0) { paint(); return; }
+  $('#notes').insertAdjacentHTML('beforeend', state.results.slice(start, state.shown).map(card).join(''));
+  syncCount();
+}
+function categoryList() {
+  const counts = new Map();
+  for (const note of state.notes) counts.set(note.category, (counts.get(note.category) || 0) + 1);
+  const known = CATEGORY_ORDER.filter((name) => counts.has(name));
+  const extra = [...counts.keys()].filter((name) => !CATEGORY_ORDER.includes(name)).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  return ['全部', ...known, ...extra].map((name) => ({ name, count: name === '全部' ? state.notes.length : counts.get(name) }));
+}
+function renderFilters() {
+  const list = categoryList();
+  if (!list.some((item) => item.name === state.category)) state.category = '全部';
+  $('#filters').innerHTML = list.map((item) => `<button class="filter${item.name === state.category ? ' selected' : ''}" data-category="${escape(item.name)}">${escape(item.name)}<span class="count">${item.count}</span></button>`).join('');
+  $('#stats').innerHTML = list.slice(1).map((item) => `<div><b>${item.count}</b><span>${escape(item.name)}</span></div>`).join('');
+}
+
+/* ---------- 正文按需加载 ---------- */
+async function loadContent(id) {
+  if (contentCache.has(id)) return contentCache.get(id);
+  const response = await fetch(`notes/${encodeURIComponent(id)}.json?v=${encodeURIComponent(state.generatedAt)}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const payload = await response.json();
+  contentCache.set(id, payload.content || '');
+  return payload.content || '';
+}
+async function openNote(note, push = true) {
   const dialog = $('#note-dialog');
+  const token = (openToken += 1);
+  state.openId = note.id;
+  if (push) { state.notePushed = true; writeHash(true, { openId: note.id }); }
+  $('#note-detail').innerHTML = `${metaHtml(note)}<h1>${escape(plainTitle(note.title))}</h1>${chips([...note.companies, ...note.industries, ...note.topics, ...note.tags])}<p class="path">${escape(note.path)}</p><div class="markdown"><p class="loading">正在载入正文…</p></div>`;
   dialog.classList.remove('controls-visible');
   dialog.querySelector('article').scrollTop = 0;
-  dialog.showModal();
+  if (!dialog.open) dialog.showModal();
+  try {
+    const body = await loadContent(note.id);
+    if (token !== openToken) return;
+    const target = $('#note-detail .markdown');
+    if (!target) return;
+    if (!body) { target.innerHTML = '<p class="loading">正文为空或载入失败。</p>'; return; }
+    target.innerHTML = markdown(body.replace(/^#\s+.+\r?\n+/, ''));
+  } catch {
+    if (token !== openToken) return;
+    const target = $('#note-detail .markdown');
+    if (target) target.innerHTML = '<p class="loading">正文载入失败，请检查网络后重试。</p>';
+  }
 }
+function openNoteById(id, push = true) {
+  const note = state.notes.find((item) => item.id === id);
+  if (note) openNote(note, push);
+  return Boolean(note);
+}
+
+/* ---------- URL 深链：搜索/分类/排序/当前笔记都写进 hash ---------- */
+function hashOf(overrides = {}) {
+  const merged = { ...state, ...overrides };
+  const params = new URLSearchParams();
+  if (merged.query) params.set('q', merged.query);
+  if (merged.category && merged.category !== '全部') params.set('c', merged.category);
+  if (merged.sort && merged.sort !== 'date') params.set('sort', merged.sort);
+  if (merged.openId) params.set('note', merged.openId);
+  const query = params.toString();
+  return query ? `#${query}` : `${location.pathname}${location.search}`;
+}
+function writeHash(push, overrides = {}) {
+  history[push ? 'pushState' : 'replaceState']({ note: state.openId }, '', hashOf(overrides));
+  state.lastHref = location.href;
+}
+function readHash() {
+  const params = new URLSearchParams(location.hash.replace(/^#/, ''));
+  return { query: params.get('q') || '', category: params.get('c') || '全部', sort: params.get('sort') || 'date', note: params.get('note') || '' };
+}
+function syncFromHash() {
+  const hash = readHash();
+  const changed = hash.query !== state.query || hash.category !== state.category || hash.sort !== state.sort;
+  state.query = hash.query;
+  state.category = hash.category;
+  state.sort = SORTERS[hash.sort] ? hash.sort : 'date';
+  if (changed) {
+    $('#search').value = state.query;
+    $('#sort').value = state.sort;
+    renderFilters();
+  }
+  if (hash.note) { if (hash.note !== state.openId) openNoteById(hash.note, false); }
+  else if (state.openId) { state.openId = null; $('#note-dialog').close(); }
+  return changed;
+}
+
+/* ---------- 关闭手势 ---------- */
 // 鼠标靠近阅读窗口右上角时才显示关闭按钮；滚动不改变显示状态。
 function setupDismissGestures(dialog) {
   dialog.addEventListener('pointermove', (event) => {
@@ -208,19 +355,70 @@ function setupDismissGestures(dialog) {
   dialog.addEventListener('close', () => {
     reset();
     dialog.classList.remove('controls-visible');
+    if (!state.openId) return;
+    state.openId = null;
+    // 从列表点开才需要回退一步；直接用深链进来的，只把 note 参数抹掉。
+    if (state.notePushed) { state.notePushed = false; history.back(); }
+    else writeHash(false, { openId: null });
   });
 }
+
+/* ---------- 初始化 ---------- */
 function init(data) {
   state.notes = data.notes;
+  state.generatedAt = data.generatedAt;
   $('#summary').textContent = `${data.notes.length} 篇可检索笔记，涵盖公司、行业与已处理资料。`;
   $('#updated').textContent = `生成于 ${new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(data.generatedAt))}`;
-  $('#filters').innerHTML = categories.map((category) => `<button class="filter ${category === state.category ? 'selected' : ''}" data-category="${category}">${category}</button>`).join('');
-  $('#stats').innerHTML = categories.slice(1).map((category) => `<div><b>${data.notes.filter((n) => n.category === category).length}</b><span>${category}</span></div>`).join('');
-  document.querySelectorAll('.filter').forEach((button) => button.addEventListener('click', () => { state.category = button.dataset.category; document.querySelectorAll('.filter').forEach((x) => x.classList.toggle('selected', x === button)); render(); }));
-  $('#search').addEventListener('input', (event) => { state.query = event.target.value; render(); });
+  renderFilters();
+  $('#sort').value = state.sort;
+
+  $('#filters').addEventListener('click', (event) => {
+    const button = event.target.closest('.filter');
+    if (!button) return;
+    state.category = button.dataset.category;
+    document.querySelectorAll('.filter').forEach((item) => item.classList.toggle('selected', item === button));
+    writeHash(false);
+    apply();
+  });
+  let searchTimer = 0;
+  $('#search').addEventListener('input', (event) => {
+    state.query = event.target.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { writeHash(false); apply(); }, 120);
+  });
+  $('#sort').addEventListener('change', (event) => {
+    state.sort = SORTERS[event.target.value] ? event.target.value : 'date';
+    writeHash(false);
+    apply();
+  });
+  $('#notes').addEventListener('click', (event) => {
+    const button = event.target.closest('.note-card');
+    if (button) openNoteById(button.dataset.id);
+  });
+  $('#more').addEventListener('click', loadMore);
+  // 滚动到底部自动续载，按钮作为无 IntersectionObserver 时的兜底。
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadMore();
+    }, { rootMargin: '600px' }).observe($('#more'));
+  }
   $('#close').addEventListener('click', () => $('#note-dialog').close());
   setupDismissGestures($('#note-dialog'));
   $('#note-dialog').addEventListener('click', (event) => { if (event.target === $('#note-dialog')) $('#note-dialog').close(); });
-  render();
+  document.addEventListener('keydown', (event) => {
+    if (event.key === '/' && document.activeElement !== $('#search')) { event.preventDefault(); $('#search').focus(); }
+  });
+
+  state.lastHref = location.href;
+  syncFromHash();
+  apply();
+  window.addEventListener('popstate', route);
+  window.addEventListener('hashchange', route);
+}
+function route() {
+  if (location.href === state.lastHref) return;
+  state.lastHref = location.href;
+  const changed = syncFromHash();
+  if (changed) apply();
 }
 fetch(`data.json?v=${Date.now()}`, { cache: 'no-store' }).then((response) => response.json()).then(init).catch(() => { $('#summary').textContent = '数据尚未生成，请先运行构建。'; });
