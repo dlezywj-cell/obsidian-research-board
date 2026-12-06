@@ -1,10 +1,12 @@
-name: 发布知识看板
+name: 重新部署看板
 
+# 本仓库的发布方式是「本地构建 → 提交 docs/ → GitHub Pages 直接托管 main:/docs」。
+# 真正的构建在本地：npm run build（需要相邻的 投资研究库）。
+# 这个工作流只做一件事：把当前提交里的 docs/ 重新部署一次，用于改了 Pages 设置后手动重发。
+# 2026-12-06：删掉了从未生效的「checkout 私有仓 + 条件构建」两步——仓库里没有
+# KNOWLEDGE_REPO_TOKEN 密钥，也没有 KNOWLEDGE_SOURCE_REPOSITORY 变量，那两步一直被跳过。
 on:
   workflow_dispatch:
-
-env:
-  KNOWLEDGE_REPO_TOKEN_PRESENT: ${{ secrets.KNOWLEDGE_REPO_TOKEN != '' }}
 
 permissions:
   contents: read
@@ -16,33 +18,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  publish:
+  deploy:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: 取得网页代码
+      - name: 取得已提交的构建产物
         uses: actions/checkout@v4
-        with:
-          path: board
-      - name: 取得私有资料仓的发布分支
-        if: ${{ env.KNOWLEDGE_REPO_TOKEN_PRESENT == 'true' && vars.KNOWLEDGE_SOURCE_REPOSITORY != '' }}
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ vars.KNOWLEDGE_SOURCE_REPOSITORY }}
-          token: ${{ secrets.KNOWLEDGE_REPO_TOKEN }}
-          path: knowledge-vault
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm run build
-        if: ${{ env.KNOWLEDGE_REPO_TOKEN_PRESENT == 'true' && vars.KNOWLEDGE_SOURCE_REPOSITORY != '' }}
-        working-directory: board
-        env:
-          KNOWLEDGE_BASE_DIR: ${{ github.workspace }}/knowledge-vault
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: board/docs
+          path: docs
       - id: deployment
         uses: actions/deploy-pages@v4
