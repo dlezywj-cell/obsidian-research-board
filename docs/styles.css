@@ -65,3 +65,8 @@
 
 /* 正文按需拉取时的占位 */
 .markdown .loading { color:var(--muted); font-size:15px; margin:0; }
+
+/* 空结果提示：说明检索范围，避免误判库里没有 */
+.empty-state { grid-column:1/-1; padding:6px 0 0; }
+.empty-state .empty { margin:0 0 6px; }
+.empty-hint { color:#8a9691; font-size:13px; line-height:1.7; margin:0; max-width:640px; }

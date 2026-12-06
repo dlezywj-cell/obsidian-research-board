@@ -198,12 +198,21 @@ function card(note) {
 }
 function paint() {
   const shown = state.results.slice(0, state.shown);
-  $('#notes').innerHTML = shown.map(card).join('') || '<p class="empty">没有匹配的笔记。</p>';
+  if (shown.length) {
+    $('#notes').innerHTML = shown.map(card).join('');
+  } else {
+    // 检索只覆盖正文开头 800 字，搜不到时说明白范围，别让人以为库里没有。
+    // 整块要占满网格整行，否则提示会被挤到第二列。
+    const scope = state.query.trim()
+      ? '<p class="empty-hint">检索范围：标题、分类、标签、公司／行业，以及正文开头 800 字。更深的正文请打开笔记后用浏览器查找（⌘F）。</p>'
+      : '';
+    $('#notes').innerHTML = `<div class="empty-state"><p class="empty">没有匹配的笔记。</p>${scope}</div>`;
+  }
   syncCount();
 }
 function syncCount() {
   const total = state.results.length;
-  $('#result-count').textContent = total ? `找到 ${total} 篇笔记 · 已显示 ${state.shown} 篇` : '没有匹配的笔记';
+  $('#result-count').textContent = total ? `找到 ${total} 篇笔记 · 已显示 ${state.shown} 篇` : '找到 0 篇笔记';
   const remain = total - state.shown;
   const more = $('#more');
   more.hidden = remain <= 0;
